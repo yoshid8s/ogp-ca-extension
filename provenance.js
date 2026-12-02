@@ -78,7 +78,11 @@
     return `sha256-${btoa(binary)}`;
   }
 
-  async function verifyImageTarget(target) {
+  async function verifyImageTarget(
+    target,
+    pageDocument = document,
+    baseUrl = document.baseURI
+  ) {
     const result = {
       selector: target.cssSelector,
       imageUrl: null,
@@ -88,7 +92,7 @@
     };
 
     try {
-      const elements = document.querySelectorAll(
+      const elements = pageDocument.querySelectorAll(
         target.cssSelector
       );
 
@@ -100,7 +104,7 @@
 
       const image = elements[0];
 
-      if (!(image instanceof HTMLImageElement)) {
+      if (image.tagName !== 'IMG') {
         throw new Error('Target is not an IMG element');
       }
 
@@ -113,7 +117,8 @@
         );
       }
 
-      const source = image.currentSrc || image.src;
+      const source =
+        image.currentSrc || image.getAttribute('src');
 
       if (!source) {
         throw new Error('Image source not available');
@@ -121,7 +126,7 @@
 
       result.imageUrl = resolveSameOriginUrl(
         source,
-        document.baseURI
+        baseUrl
       );
 
       if (
@@ -240,7 +245,244 @@
     }
   }
 
+  function discoverPublicationReference() {
+    const publications = document.querySelectorAll(
+      'meta[property="og:op:publication"]'
+    );
+
+    const selectors = document.querySelectorAll(
+      'meta[property="og:op:selector"]'
+    );
+
+    if (!publications.length && !selectors.length) {
+      return null;
+    }
+
+    if (
+      publications.length !== 1 ||
+      selectors.length !== 1
+    ) {
+      throw new Error(
+        'Invalid Extended OGP publication reference'
+      );
+    }
+
+    const publication =
+      publications[0].getAttribute('content')?.trim();
+
+    const selector =
+      selectors[0].getAttribute('content')?.trim();
+
+    if (!publication || !selector) {
+      throw new Error('Incomplete publication reference');
+    }
+
+    const publicationUrl = new URL(
+      resolveSameOriginUrl(publication, document.baseURI)
+    );
+
+    if (
+      !/^\/projects\/[a-z0-9-]+\/$/.test(
+        publicationUrl.pathname
+      ) ||
+      publicationUrl.search ||
+      publicationUrl.hash
+    ) {
+      throw new Error('Unsupported publication URL');
+    }
+
+    if (!/^#op-image-[A-Za-z0-9_-]+$/.test(selector)) {
+      throw new Error('Unsupported publication selector');
+    }
+
+    return {
+      publicationUrl: publicationUrl.href,
+      selector
+    };
+  }
+
+  async function fetchPublicationDocument(publicationUrl) {
+    const response = await fetchResource(publicationUrl);
+
+    const contentType =
+      response.headers.get('content-type') || '';
+
+    if (!/^text\/html(?:;|$)/i.test(contentType)) {
+      throw new Error('Publication is not an HTML document');
+    }
+
+    const html = await response.text();
+
+    // Template contents remain inert and are never
+    // inserted into the displayed page.
+    const template = document.createElement('template');
+    template.innerHTML = html;
+
+    const publicationDocument = template.content;
+
+    if (publicationDocument.querySelector('base[href]')) {
+      throw new Error('Publication base URL is not supported');
+    }
+
+    return publicationDocument;
+  }
+
+  async function verifyReferencedPublication(
+    imageUrl,
+    reference
+  ) {
+    const selectedUrl = resolveSameOriginUrl(
+      imageUrl,
+      document.baseURI
+    );
+
+    const { publicationUrl, selector } = reference;
+
+    const publicationDocument =
+      await fetchPublicationDocument(publicationUrl);
+
+    const scripts = publicationDocument.querySelectorAll(
+      'script[type="application/cas+json"][src]'
+    );
+
+    if (!scripts.length) {
+      throw new Error('No CAS found at original publication');
+    }
+
+    const matches = [];
+
+    for (const script of scripts) {
+      const casUrl = resolveSameOriginUrl(
+        script.getAttribute('src'),
+        publicationUrl
+      );
+
+      const response = await fetchResource(casUrl);
+      const cas = await response.json();
+
+      if (!Array.isArray(cas)) {
+        throw new Error('Unsupported CAS format');
+      }
+
+      for (const jwt of cas) {
+        const payload = decodeJwtPayload(jwt);
+        const subject = payload.credentialSubject || {};
+
+        const allowedUrls = Array.isArray(payload.allowedUrl)
+          ? payload.allowedUrl
+          : [payload.allowedUrl];
+
+        if (!allowedUrls.includes(publicationUrl)) {
+          continue;
+        }
+
+        const targets = Array.isArray(payload.target)
+          ? payload.target
+          : [];
+
+        for (const target of targets) {
+          if (
+            target.type !== 'ExternalResourceTargetIntegrity' ||
+            target.cssSelector !== selector
+          ) {
+            continue;
+          }
+
+          matches.push({
+            casUrl,
+            caId: subject.id,
+            issuer: payload.issuer,
+            headline: subject.headline,
+            target
+          });
+        }
+      }
+    }
+
+    if (matches.length !== 1) {
+      throw new Error(
+        `Expected one referenced CA image target, found ${matches.length}`
+      );
+    }
+
+    const match = matches[0];
+
+    const originalIntegrity = await verifyImageTarget(
+      match.target,
+      publicationDocument,
+      publicationUrl
+    );
+
+    if (originalIntegrity.status === 'Error') {
+      throw new Error(
+        originalIntegrity.error || 'Original image verification failed'
+      );
+    }
+
+    const response = await fetchResource(selectedUrl);
+
+    const sharedIntegrity = await calculateIntegrity(
+      await response.arrayBuffer()
+    );
+
+    const expectedIntegrity = match.target.integrity;
+
+    const originalMatched =
+      originalIntegrity.actualIntegrity === expectedIntegrity;
+
+    const sharedMatched =
+      sharedIntegrity === expectedIntegrity;
+
+    const imagesMatched =
+      sharedIntegrity === originalIntegrity.actualIntegrity;
+
+    const matched =
+      originalMatched && sharedMatched && imagesMatched;
+
+    return {
+      publication: {
+        pageUrl: publicationUrl,
+        casUrl: match.casUrl,
+        caId: match.caId,
+        issuer: match.issuer,
+        headline: match.headline,
+        discovery: 'Detected',
+        discoveryMethod: 'Extended OGP',
+        signatureVerification: 'Not Performed'
+      },
+      image: {
+        selector,
+        imageUrl: selectedUrl,
+        originalImageUrl: originalIntegrity.imageUrl,
+        expectedIntegrity,
+        actualIntegrity: sharedIntegrity,
+        originalIntegrity: originalIntegrity.actualIntegrity,
+        originalMatched,
+        sharedMatched,
+        imagesMatched,
+        status: matched
+          ? 'Integrity Matched'
+          : 'Integrity Mismatch'
+      },
+      c2pa: {
+        status: 'Not Checked'
+      },
+      durableCredentials: {
+        status: 'Not Checked'
+      }
+    };
+  }
+
   async function verifySelectedImage(imageUrl) {
+    const reference = discoverPublicationReference();
+
+    if (reference) {
+      return verifyReferencedPublication(
+        imageUrl,
+        reference
+      );
+    }
+
     const selectedUrl = resolveSameOriginUrl(
       imageUrl,
       document.baseURI
@@ -347,6 +589,7 @@
         issuer: match.issuer,
         headline: match.headline,
         discovery: 'Detected',
+        discoveryMethod: 'Direct Discovery',
         signatureVerification: 'Not Performed'
       },
       image: integrity,

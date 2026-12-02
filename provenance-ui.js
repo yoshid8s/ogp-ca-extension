@@ -114,6 +114,14 @@
         font-weight: 600;
       }
 
+      .comparisons {
+        background: #f7f8fa;
+        border-radius: 6px;
+        padding: 8px 10px;
+        margin: 8px 0;
+        font-size: 12px;
+      }
+
       .note {
         border-top: 1px solid #e5e7eb;
         padding-top: 12px;
@@ -196,6 +204,13 @@
 
       const op = section('Publication — Originator Profile');
 
+      row(
+        op,
+        'Discovery Method',
+        publication.discoveryMethod || 'Direct Discovery',
+        'detected'
+      );
+
       row(op, 'CA Discovery', publication.discovery, 'detected');
 
       const matched = image.status === 'Integrity Matched';
@@ -206,6 +221,33 @@
         matched ? 'Matched' : image.status,
         matched ? 'matched' : 'failed'
       );
+
+      if (publication.discoveryMethod === 'Extended OGP') {
+        const comparisons = element('div', 'comparisons');
+
+        for (const [label, value] of [
+          ['Original Image ↔ CA', image.originalMatched],
+          ['Shared Image ↔ CA', image.sharedMatched],
+          ['Shared ↔ Original Image', image.imagesMatched]
+        ]) {
+          row(
+            comparisons,
+            label,
+            value === true
+              ? 'Matched'
+              : value === false
+                ? 'Mismatch'
+                : 'Not Checked',
+            value === true
+              ? 'matched'
+              : value === false
+                ? 'failed'
+                : 'unchecked'
+          );
+        }
+
+        op.appendChild(comparisons);
+      }
 
       if (image.error) {
         row(op, 'Details', image.error, 'failed');
