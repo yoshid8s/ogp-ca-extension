@@ -24,29 +24,114 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 // COA Content Provenance context menu
 
 const COA_VERIFY_MENU = 'coa-verify-provenance';
+const COA_FACEBOOK_MENU = 'coa-share-facebook';
+const COA_DOWNLOAD_MENU = 'coa-download-original';
+
+const COA_SHARE_PATTERNS = [
+  'http://localhost/projects/hillside-notes/*',
+  'http://localhost/share/hillside-notes/*'
+];
 
 chrome.runtime.onInstalled.addListener(() => {
   chrome.contextMenus.removeAll(() => {
-    chrome.contextMenus.create({
-      id: COA_VERIFY_MENU,
-      title: 'Verify Content Provenance',
-      contexts: ['image'],
-      documentUrlPatterns: [
-        'http://localhost/*'
-      ]
-    }, () => {
-      if (chrome.runtime.lastError) {
-        console.error(
-          '[COA] Menu registration failed:',
-          chrome.runtime.lastError.message
-        );
+    const menus = [
+      {
+        id: COA_VERIFY_MENU,
+        title: 'Verify Content Provenance',
+        contexts: ['image'],
+        documentUrlPatterns: [
+          'http://localhost/*'
+        ]
+      },
+      {
+        id: COA_FACEBOOK_MENU,
+        title: 'Share Publication on Facebook',
+        contexts: ['image'],
+        documentUrlPatterns: COA_SHARE_PATTERNS
+      },
+      {
+        id: COA_DOWNLOAD_MENU,
+        title: 'Download Original Image for Sharing',
+        contexts: ['image'],
+        documentUrlPatterns: COA_SHARE_PATTERNS
       }
-    });
+    ];
+
+    for (const menu of menus) {
+      chrome.contextMenus.create(menu, () => {
+        if (chrome.runtime.lastError) {
+          console.error(
+            '[COA] Menu registration failed:',
+            menu.id,
+            chrome.runtime.lastError.message
+          );
+        }
+      });
+    }
   });
 });
 
+function resolveCoaShareTarget(info) {
+  const pageUrl = new URL(info.pageUrl);
+  const imageUrl = new URL(info.srcUrl);
+
+  const localOrigin = 'http://localhost:4324';
+
+  if (
+    pageUrl.origin !== localOrigin ||
+    imageUrl.origin !== localOrigin
+  ) {
+    throw new Error('Unsupported sharing origin');
+  }
+
+  if (
+    imageUrl.username ||
+    imageUrl.password ||
+    imageUrl.search ||
+    imageUrl.hash
+  ) {
+    throw new Error('Unsupported image URL');
+  }
+
+  const match = imageUrl.pathname.match(
+    /^\/images\/works\/hillside-notes\/(hillside-notes-(?:0[1-9]|1[0-4]))\.jpg$/
+  );
+
+  if (!match) {
+    throw new Error('Unsupported sharing image');
+  }
+
+  const imageId = match[1];
+
+  const publicationPath =
+    '/projects/hillside-notes/';
+
+  const sharePath =
+    `/share/hillside-notes/${imageId}/`;
+
+  if (
+    pageUrl.pathname !== publicationPath &&
+    pageUrl.pathname !== sharePath
+  ) {
+    throw new Error('Page and image reference mismatch');
+  }
+
+  return {
+    imageId,
+    imageUrl: imageUrl.href,
+    filename: `${imageId}.jpg`,
+    shareUrl: `https://mayumirui.com${sharePath}`
+  };
+}
+
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
-  if (info.menuItemId !== COA_VERIFY_MENU) return;
+  if (![
+    COA_VERIFY_MENU,
+    COA_FACEBOOK_MENU,
+    COA_DOWNLOAD_MENU
+  ].includes(info.menuItemId)) {
+    return;
+  }
 
   if (tab?.id == null || !info.srcUrl || !info.pageUrl) {
     return;
@@ -56,6 +141,45 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
     const pageUrl = new URL(info.pageUrl);
 
     if (pageUrl.origin !== 'http://localhost:4324') {
+      return;
+    }
+
+    if (info.menuItemId === COA_FACEBOOK_MENU) {
+      const target = resolveCoaShareTarget(info);
+
+      const facebookUrl = new URL(
+        'https://www.facebook.com/sharer/sharer.php'
+      );
+
+      facebookUrl.searchParams.set(
+        'u',
+        target.shareUrl
+      );
+
+      console.log('[COA] Facebook sharing', target);
+
+      await chrome.tabs.create({
+        url: facebookUrl.href
+      });
+
+      return;
+    }
+
+    if (info.menuItemId === COA_DOWNLOAD_MENU) {
+      const target = resolveCoaShareTarget(info);
+
+      const downloadId = await chrome.downloads.download({
+        url: target.imageUrl,
+        filename: target.filename,
+        saveAs: true,
+        conflictAction: 'uniquify'
+      });
+
+      console.log('[COA] Original image download', {
+        ...target,
+        downloadId
+      });
+
       return;
     }
 
