@@ -10,7 +10,7 @@
         "https://*/*",
         "http://*/*"
       ],
-      "js": ["content.js", "provenance.js"],
+      "js": ["content.js", "provenance-ui.js", "provenance.js"],
       "css": ["style.css"]
     }
   ],
@@ -20,7 +20,8 @@
   },
 
   "permissions": [
-    "scripting"
+    "scripting",
+    "contextMenus"
   ],
 
   "host_permissions": [

@@ -240,6 +240,159 @@
     }
   }
 
+  async function verifySelectedImage(imageUrl) {
+    const selectedUrl = resolveSameOriginUrl(
+      imageUrl,
+      document.baseURI
+    );
+
+    const pageUrl = new URL(location.href);
+    pageUrl.search = '';
+    pageUrl.hash = '';
+
+    const scripts = document.querySelectorAll(
+      'script[type="application/cas+json"][src]'
+    );
+
+    const matches = [];
+
+    for (const script of scripts) {
+      const casUrl = resolveSameOriginUrl(
+        script.src,
+        document.baseURI
+      );
+
+      const response = await fetchResource(casUrl);
+      const cas = await response.json();
+
+      if (!Array.isArray(cas)) {
+        throw new Error('Unsupported CAS format');
+      }
+
+      for (const jwt of cas) {
+        const payload = decodeJwtPayload(jwt);
+        const subject = payload.credentialSubject || {};
+
+        const allowedUrls = Array.isArray(payload.allowedUrl)
+          ? payload.allowedUrl
+          : [payload.allowedUrl];
+
+        if (!allowedUrls.includes(pageUrl.href)) {
+          continue;
+        }
+
+        const targets = Array.isArray(payload.target)
+          ? payload.target
+          : [];
+
+        for (const target of targets) {
+          if (
+            target.type !== 'ExternalResourceTargetIntegrity'
+          ) {
+            continue;
+          }
+
+          const elements = document.querySelectorAll(
+            target.cssSelector
+          );
+
+          if (elements.length !== 1) continue;
+
+          const image = elements[0];
+
+          if (!(image instanceof HTMLImageElement)) {
+            continue;
+          }
+
+          const source = image.currentSrc || image.src;
+
+          if (!source) continue;
+
+          if (new URL(source, document.baseURI).href !== selectedUrl) {
+            continue;
+          }
+
+          matches.push({
+            casUrl,
+            caId: subject.id,
+            issuer: payload.issuer,
+            headline: subject.headline,
+            target
+          });
+        }
+      }
+    }
+
+    if (matches.length !== 1) {
+      throw new Error(
+        `Expected one CA image target, found ${matches.length}`
+      );
+    }
+
+    const match = matches[0];
+    const integrity = await verifyImageTarget(match.target);
+
+    if (
+      integrity.imageUrl &&
+      integrity.imageUrl !== selectedUrl
+    ) {
+      throw new Error('Selected image source changed');
+    }
+
+    return {
+      publication: {
+        pageUrl: pageUrl.href,
+        casUrl: match.casUrl,
+        caId: match.caId,
+        issuer: match.issuer,
+        headline: match.headline,
+        discovery: 'Detected',
+        signatureVerification: 'Not Performed'
+      },
+      image: integrity,
+      c2pa: {
+        status: 'Not Checked'
+      },
+      durableCredentials: {
+        status: 'Not Checked'
+      }
+    };
+  }
+
+  chrome.runtime.onMessage.addListener(
+    (message, sender, sendResponse) => {
+      if (message.type !== 'COA_VERIFY_IMAGE') {
+        return;
+      }
+
+      if (sender.id !== chrome.runtime.id) {
+        return;
+      }
+
+      console.log(LOG, 'Selected image', {
+        imageUrl: message.imageUrl,
+        pageUrl: message.pageUrl
+      });
+
+      verifySelectedImage(message.imageUrl)
+        .then(result => {
+          console.log(LOG, 'Selected image verification', result);
+          COAProvenanceUI.show(result);
+          sendResponse({ ok: true, result });
+        })
+        .catch(error => {
+          console.error(LOG, error.message);
+          COAProvenanceUI.show(null, error.message);
+          sendResponse({
+            ok: false,
+            error: error.message
+          });
+        });
+
+      return true;
+    }
+  );
+
   await discoverProvenance();
 
 })();
