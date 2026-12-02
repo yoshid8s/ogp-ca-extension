@@ -78,10 +78,27 @@
     return `sha256-${btoa(binary)}`;
   }
 
+  async function inspectC2PA(buffer) {
+    try {
+      return await COAC2PA.inspect(buffer);
+    } catch (error) {
+      console.error(LOG, 'C2PA inspection failed', error.message);
+
+      return {
+        status: 'Error',
+        error: error.message,
+        inputIdentity: {
+          status: 'Not Checked'
+        }
+      };
+    }
+  }
+
   async function verifyImageTarget(
     target,
     pageDocument = document,
-    baseUrl = document.baseURI
+    baseUrl = document.baseURI,
+    retainBuffer = false
   ) {
     const result = {
       selector: target.cssSelector,
@@ -143,6 +160,10 @@
 
       result.actualIntegrity =
         await calculateIntegrity(buffer);
+
+      if (retainBuffer) {
+        result.buffer = buffer;
+      }
 
       result.status =
         result.actualIntegrity === result.expectedIntegrity
@@ -421,9 +442,13 @@
 
     const response = await fetchResource(selectedUrl);
 
+    const sharedBuffer = await response.arrayBuffer();
+
     const sharedIntegrity = await calculateIntegrity(
-      await response.arrayBuffer()
+      sharedBuffer
     );
+
+    const c2pa = await inspectC2PA(sharedBuffer);
 
     const expectedIntegrity = match.target.integrity;
 
@@ -464,9 +489,7 @@
           ? 'Integrity Matched'
           : 'Integrity Mismatch'
       },
-      c2pa: {
-        status: 'Not Checked'
-      },
+      c2pa,
       durableCredentials: {
         status: 'Not Checked'
       }
@@ -572,7 +595,12 @@
     }
 
     const match = matches[0];
-    const integrity = await verifyImageTarget(match.target);
+    const integrity = await verifyImageTarget(
+      match.target,
+      document,
+      document.baseURI,
+      true
+    );
 
     if (
       integrity.imageUrl &&
@@ -580,6 +608,14 @@
     ) {
       throw new Error('Selected image source changed');
     }
+
+    const buffer = integrity.buffer;
+
+    delete integrity.buffer;
+
+    const c2pa = buffer
+      ? await inspectC2PA(buffer)
+      : { status: 'Not Checked' };
 
     return {
       publication: {
@@ -593,9 +629,7 @@
         signatureVerification: 'Not Performed'
       },
       image: integrity,
-      c2pa: {
-        status: 'Not Checked'
-      },
+      c2pa,
       durableCredentials: {
         status: 'Not Checked'
       }

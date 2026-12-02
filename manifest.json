@@ -10,7 +10,12 @@
         "https://*/*",
         "http://*/*"
       ],
-      "js": ["content.js", "provenance-ui.js", "provenance.js"],
+      "js": [
+        "content.js",
+        "provenance-ui.js",
+        "provenance-c2pa.js",
+        "provenance.js"
+      ],
       "css": ["style.css"]
     }
   ],

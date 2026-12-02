@@ -109,6 +109,17 @@
         color: #777;
       }
 
+      .warning {
+        color: #b06000;
+        font-weight: 600;
+      }
+
+      .detail-note {
+        font-size: 11px;
+        color: #666;
+        margin-top: 6px;
+      }
+
       .failed {
         color: #b3261e;
         font-weight: 600;
@@ -182,6 +193,57 @@
       );
 
       parent.appendChild(el);
+    }
+
+    function statusRow(parent, label, value) {
+      const key = String(
+        value ?? 'not-checked'
+      ).toLowerCase();
+
+      const labels = {
+        'detected': 'Detected',
+        'valid': 'Valid',
+        'invalid': 'Invalid',
+        'matched': 'Matched',
+        'mismatch': 'Mismatch',
+        'trusted': 'Trusted',
+        'untrusted': 'Untrusted',
+        'not-found': 'Not Found',
+        'remote-not-fetched': 'Remote Not Fetched',
+        'not-checked': 'Not Checked',
+        'not checked': 'Not Checked',
+        'not-established': 'Not Established',
+        'unsupported': 'Unsupported',
+        'error': 'Error',
+        'completed': 'Completed'
+      };
+
+      let style = 'unchecked';
+
+      if (['valid', 'matched', 'trusted'].includes(key)) {
+        style = 'matched';
+      } else if (key === 'detected') {
+        style = 'detected';
+      } else if (
+        ['invalid', 'mismatch', 'error'].includes(key)
+      ) {
+        style = 'failed';
+      } else if (
+        [
+          'untrusted',
+          'unsupported',
+          'remote-not-fetched'
+        ].includes(key)
+      ) {
+        style = 'warning';
+      }
+
+      row(
+        parent,
+        label,
+        labels[key] || String(value ?? 'Not Checked'),
+        style
+      );
     }
 
     if (error || !result) {
@@ -259,13 +321,143 @@
 
       const c2pa = section('Image — C2PA');
 
-      row(c2pa, 'Manifest', 'Not Checked', 'unchecked');
-      row(c2pa, 'Certificate Trust', 'Not Checked', 'unchecked');
+      const c2paResult = result.c2pa || {};
+      const identity = c2paResult.inputIdentity || {};
+
+      const sameInput = identity.status === 'Matched';
+
+      // Do not attribute API results to the selected image
+      // unless the input identity has been established.
+      const inspection = sameInput
+        ? c2paResult.inspection || {}
+        : {};
+
+      const softBinding = inspection.soft_binding || {};
+
+      statusRow(
+        c2pa,
+        'Manifest Discovery',
+        inspection.manifest_discovery
+      );
+
+      statusRow(
+        c2pa,
+        'Validation State',
+        inspection.validation_state
+      );
+
+      statusRow(
+        c2pa,
+        'Signature Validation',
+        inspection.signature_validation
+      );
+
+      statusRow(
+        c2pa,
+        'Hard Binding',
+        inspection.hard_binding
+      );
+
+      statusRow(
+        c2pa,
+        'Certificate Trust',
+        inspection.certificate_trust
+      );
+
+      statusRow(
+        c2pa,
+        'Soft Binding Integrity',
+        softBinding.integrity
+      );
+
+      if (c2paResult.status === 'Error') {
+        row(
+          c2pa,
+          'API Status',
+          'Unavailable',
+          'failed'
+        );
+
+        row(
+          c2pa,
+          'Details',
+          c2paResult.error || 'Inspection failed',
+          'failed'
+        );
+      }
+
+      const cross = section('Cross-Scheme Verification');
+
+      statusRow(
+        cross,
+        'Verification Input Identity',
+        identity.status
+      );
+
+      const identityNote = sameInput
+        ? 'OP/CA and C2PA processed identical image bytes.'
+        : identity.status === 'Mismatch'
+          ? 'API input identity mismatch. C2PA results cannot be attributed to the selected image.'
+          : 'The identity of the verification inputs has not been established.';
+
+      cross.appendChild(
+        element('div', 'detail-note', identityNote)
+      );
 
       const durable = section('Durable Content Credentials');
 
-      row(durable, 'Whole Image ID', 'Not Checked', 'unchecked');
-      row(durable, 'Region ID', 'Not Checked', 'unchecked');
+      const blocks = Array.isArray(softBinding.blocks)
+        ? softBinding.blocks
+        : [];
+
+      function declaredIdStatus(role) {
+        if (softBinding.status === 'not-found') {
+          return 'not-found';
+        }
+
+        if (
+          softBinding.status !== 'detected' ||
+          softBinding.integrity !== 'matched'
+        ) {
+          return 'not-checked';
+        }
+
+        return blocks.some(block => block.role === role)
+          ? 'detected'
+          : 'not-found';
+      }
+
+      statusRow(
+        durable,
+        'Declared Whole Image ID',
+        declaredIdStatus('whole')
+      );
+
+      statusRow(
+        durable,
+        'Declared Region ID',
+        declaredIdStatus('region')
+      );
+
+      statusRow(
+        durable,
+        'Watermark Detection',
+        'not-checked'
+      );
+
+      statusRow(
+        durable,
+        'Publication Rediscovery',
+        'not-checked'
+      );
+
+      durable.appendChild(
+        element(
+          'div',
+          'detail-note',
+          'Declared Durable IDs do not establish watermark presence.'
+        )
+      );
 
       body.appendChild(
         element(
