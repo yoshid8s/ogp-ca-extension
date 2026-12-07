@@ -14,6 +14,7 @@
         "content.js",
         "provenance-ui.js",
         "provenance-c2pa.js",
+        "provenance-rediscovery.js",
         "provenance.js"
       ],
       "css": ["style.css"]

@@ -1,7 +1,11 @@
 (function () {
   'use strict';
 
-  function show(result, error = null) {
+  function show(
+    result,
+    error = null,
+    mode = 'direct'
+  ) {
     document.getElementById('coa-provenance-panel')?.remove();
 
     const host = document.createElement('div');
@@ -215,24 +219,54 @@
         'not-established': 'Not Established',
         'unsupported': 'Unsupported',
         'error': 'Error',
-        'completed': 'Completed'
+        'completed': 'Completed',
+        'rediscovered': 'Rediscovered',
+        'found': 'Found',
+        'integrity-matched': 'Integrity Matched',
+        'integrity-mismatch': 'Integrity Mismatch',
+        'not-performed': 'Not Performed',
+        'unavailable': 'Unavailable',
+        'not-detected': 'Not Detected',
+        'input mismatch': 'Input Mismatch',
+        'registry-error': 'Registry Error',
+        'invalid-record': 'Invalid Record',
+        'unregistered-id-detected': 'Unregistered ID Detected'
       };
 
       let style = 'unchecked';
 
-      if (['valid', 'matched', 'trusted'].includes(key)) {
+      if ([
+        'valid',
+        'matched',
+        'trusted',
+        'integrity-matched'
+      ].includes(key)) {
         style = 'matched';
-      } else if (key === 'detected') {
+      } else if ([
+        'detected',
+        'rediscovered',
+        'found'
+      ].includes(key)) {
         style = 'detected';
       } else if (
-        ['invalid', 'mismatch', 'error'].includes(key)
+        [
+          'invalid',
+          'mismatch',
+          'error',
+          'integrity-mismatch',
+          'input mismatch',
+          'registry-error',
+          'invalid-record'
+        ].includes(key)
       ) {
         style = 'failed';
       } else if (
         [
           'untrusted',
           'unsupported',
-          'remote-not-fetched'
+          'remote-not-fetched',
+          'unavailable',
+          'unregistered-id-detected'
         ].includes(key)
       ) {
         style = 'warning';
@@ -246,14 +280,788 @@
       );
     }
 
+    async function renderDetectionPreview(
+      parent,
+      selectedImage,
+      imageInfo,
+      detections
+    ) {
+      const preview = element('div', '');
+      preview.style.marginTop = '12px';
+
+      const heading = element(
+        'div',
+        'section-title',
+        'Detection Region Preview'
+      );
+
+      preview.appendChild(heading);
+      parent.appendChild(preview);
+
+      const buffer = selectedImage?.buffer;
+
+      if (!(buffer instanceof ArrayBuffer)) {
+        preview.appendChild(
+          element('div', 'detail-note', 'Preview unavailable.')
+        );
+        return;
+      }
+
+      let bitmap;
+
+      try {
+        bitmap = await createImageBitmap(
+          new Blob([buffer], {
+            type: selectedImage.contentType
+          }),
+          {
+            imageOrientation: 'from-image'
+          }
+        );
+
+        if (!host.isConnected) return;
+
+        const width = bitmap.width;
+        const height = bitmap.height;
+
+        const coordinatesMatched =
+          width === imageInfo?.width &&
+          height === imageInfo?.height &&
+          imageInfo?.original_orientation === 1;
+
+        const scale = Math.min(
+          1,
+          1000 / Math.max(width, height)
+        );
+
+        const canvas = element('canvas', '');
+
+        canvas.width = Math.max(
+          1,
+          Math.round(width * scale)
+        );
+
+        canvas.height = Math.max(
+          1,
+          Math.round(height * scale)
+        );
+
+        canvas.style.display = 'block';
+        canvas.style.width = '100%';
+        canvas.style.height = 'auto';
+        canvas.style.maxHeight = '320px';
+        canvas.style.objectFit = 'contain';
+        canvas.style.background = '#f7f8fa';
+        canvas.style.borderRadius = '6px';
+
+        canvas.setAttribute('role', 'img');
+        canvas.setAttribute(
+          'aria-label',
+          'Selected image and watermark detection regions'
+        );
+
+        const ctx = canvas.getContext('2d');
+
+        if (!ctx) {
+          throw new Error('Canvas unavailable');
+        }
+
+        ctx.drawImage(
+          bitmap,
+          0,
+          0,
+          canvas.width,
+          canvas.height
+        );
+
+        preview.appendChild(canvas);
+
+        if (!coordinatesMatched) {
+          preview.appendChild(
+            element(
+              'div',
+              'detail-note',
+              'Detection overlays are unavailable because ' +
+              'the image coordinate system has not been verified.'
+            )
+          );
+          return;
+        }
+
+        const sx = canvas.width / width;
+        const sy = canvas.height / height;
+
+        const lineWidth = Math.max(
+          2,
+          Math.min(canvas.width, canvas.height) / 100
+        );
+
+        const colors = {
+          whole: '#1967d2',
+          region: '#e88a16'
+        };
+
+        const drawnRoles = new Set();
+
+        for (const item of detections) {
+          const color = colors[item.role];
+
+          if (
+            !color ||
+            !Array.isArray(item.box) ||
+            item.box.length !== 4 ||
+            !item.box.every(Number.isSafeInteger)
+          ) {
+            continue;
+          }
+
+          const [x1, y1, x2, y2] = item.box;
+
+          if (
+            x1 < 0 ||
+            y1 < 0 ||
+            x2 > width ||
+            y2 > height ||
+            x2 <= x1 ||
+            y2 <= y1
+          ) {
+            continue;
+          }
+
+          const left = x1 * sx;
+          const top = y1 * sy;
+          const right = x2 * sx;
+          const bottom = y2 * sy;
+
+          const inset = lineWidth / 2;
+
+          ctx.strokeStyle = color;
+          ctx.lineWidth = lineWidth;
+
+          ctx.strokeRect(
+            left + inset,
+            top + inset,
+            Math.max(0, right - left - lineWidth),
+            Math.max(0, bottom - top - lineWidth)
+          );
+
+          drawnRoles.add(item.role);
+        }
+
+        const legend = element('div', '');
+
+        legend.style.display = 'flex';
+        legend.style.flexWrap = 'wrap';
+        legend.style.gap = '12px';
+        legend.style.marginTop = '8px';
+        legend.style.fontSize = '11px';
+
+        for (const role of ['whole', 'region']) {
+          if (!drawnRoles.has(role)) continue;
+
+          const entry = element('span', '');
+
+          entry.style.display = 'inline-flex';
+          entry.style.alignItems = 'center';
+          entry.style.gap = '5px';
+
+          const marker = element('span', '');
+
+          marker.style.display = 'inline-block';
+          marker.style.width = '12px';
+          marker.style.height = '12px';
+          marker.style.border =
+            '2px solid ' + colors[role];
+
+          entry.appendChild(marker);
+
+          entry.appendChild(
+            element(
+              'span',
+              '',
+              role === 'whole'
+                ? 'Whole Image ID'
+                : 'Region ID'
+            )
+          );
+
+          legend.appendChild(entry);
+        }
+
+        if (drawnRoles.size > 0) {
+          preview.appendChild(legend);
+        }
+
+        preview.appendChild(
+          element(
+            'div',
+            'detail-note',
+            drawnRoles.size > 0
+              ? 'Boxes indicate successful detection search areas, ' +
+                'not verified content boundaries.'
+              : 'No registered detection region is available.'
+          )
+        );
+
+      } catch (error) {
+        console.warn(
+          '[COA] Detection preview failed',
+          error.message
+        );
+
+        preview.appendChild(
+          element('div', 'detail-note', 'Preview unavailable.')
+        );
+
+      } finally {
+        bitmap?.close();
+      }
+    }
+
+    function renderRediscovery(result) {
+      const identity = result.inputIdentity || {};
+
+      const sameInput = identity.status === 'Matched';
+
+      // Suppress provenance results when input identity
+      // has not been established.
+      const data = sameInput
+        ? result.rediscovery || {}
+        : {};
+
+      const rediscovery =
+        data.publication_rediscovery || {};
+
+      const publication =
+        rediscovery.status === 'rediscovered'
+          ? rediscovery.publication || {}
+          : {};
+
+      const original =
+        data.original_verification || {};
+
+      const cross = original.cross_scheme || {};
+      const trust = original.trust || {};
+
+      body.appendChild(
+        element(
+          'div',
+          'headline',
+          publication.title || 'Publication Rediscovery'
+        )
+      );
+
+      body.appendChild(
+        element(
+          'div',
+          'detail-note',
+          'Rediscovery — Local PoC'
+        )
+      );
+
+      const request = section('Selected Image');
+
+      statusRow(
+        request,
+        'API Processing',
+        result.status
+      );
+
+      statusRow(
+        request,
+        'Browser / API Input Identity',
+        identity.status
+      );
+
+      if (!sameInput) {
+        request.appendChild(
+          element(
+            'div',
+            'detail-note',
+            'Input identity has not been established. ' +
+            'Rediscovery results cannot be attributed ' +
+            'to the selected image.'
+          )
+        );
+
+        return;
+      }
+
+      const discovery = section('Publication Rediscovery');
+
+      statusRow(
+        discovery,
+        'Original Publication',
+        rediscovery.status
+      );
+
+      const methods = {
+        'full-image': 'Full Image',
+        'spatial-search': 'Spatial Search',
+        'bounded-spatial-search': 'Bounded Spatial Search'
+      };
+
+      row(
+        discovery,
+        'Discovery Method',
+        methods[publication.discovery_method] ||
+          publication.discovery_method ||
+          'Not Established'
+      );
+
+      row(
+        discovery,
+        'Asset ID',
+        publication.asset_id || '-'
+      );
+
+      const durable = section('Durable Content Credentials');
+
+      const detectedIds = Array.isArray(
+        data.detected_durable_ids
+      )
+        ? [...new Set(
+            data.detected_durable_ids.filter(
+              id => typeof id === 'string' &&
+                /^2\*[01]{68}$/.test(id)
+            )
+          )]
+        : [];
+
+      const detectedSet = new Set(detectedIds);
+      const detections = [];
+
+      function addDetection(id, role, method, box) {
+        if (!detectedSet.has(id)) return;
+
+        if (detections.some(item => item.id === id)) {
+          return;
+        }
+
+        detections.push({
+          id,
+          role,
+          method,
+          box
+        });
+      }
+
+      // Primary registered ID used for rediscovery.
+      if (
+        rediscovery.status === 'rediscovered' &&
+        data.registry_lookup?.status === 'found' &&
+        data.registry_lookup?.durable_id ===
+          publication.detected_durable_id &&
+        ['whole', 'region'].includes(
+          publication.registered_role
+        )
+      ) {
+        addDetection(
+          publication.detected_durable_id,
+          publication.registered_role,
+          publication.discovery_method,
+          publication.input_box
+        );
+      }
+
+      // Additional region IDs detected using registry guidance.
+      const regions = Array.isArray(
+        data.region_detection?.regions
+      )
+        ? data.region_detection.regions
+        : [];
+
+      for (const region of regions) {
+        if (
+          region.status === 'detected' &&
+          region.detected_durable_id ===
+            region.expected_durable_id
+        ) {
+          addDetection(
+            region.detected_durable_id,
+            'region',
+            'registry-guided',
+            region.input_box
+          );
+        }
+      }
+
+      // Preserve detected IDs whose registered role
+      // has not been established.
+      for (const id of detectedIds) {
+        addDetection(
+          id,
+          'unknown',
+          'not-established',
+          null
+        );
+      }
+
+      const wholeDetected = detections.some(
+        item => item.role === 'whole'
+      );
+
+      const regionDetected = detections.some(
+        item => item.role === 'region'
+      );
+
+      const fullStatus = data.watermark_detection?.status;
+      const spatialStatus = data.spatial_search?.status;
+
+      let detectionStatus = 'not-checked';
+
+      if (
+        detectedIds.length > 0 ||
+        fullStatus === 'detected' ||
+        spatialStatus === 'detected'
+      ) {
+        detectionStatus = 'detected';
+      } else if (
+        spatialStatus === 'unregistered-id-detected'
+      ) {
+        detectionStatus = 'unregistered-id-detected';
+      } else if (
+        [fullStatus, spatialStatus].some(
+          status => [
+            'error',
+            'registry-error'
+          ].includes(status)
+        )
+      ) {
+        detectionStatus = 'error';
+      } else if (
+        fullStatus === 'not-detected' &&
+        spatialStatus === 'not-detected'
+      ) {
+        detectionStatus = 'not-detected';
+      } else {
+        detectionStatus = 'not-established';
+      }
+
+      statusRow(
+        durable,
+        'Watermark Detection',
+        detectionStatus
+      );
+
+      statusRow(
+        durable,
+        'Whole Image ID',
+        wholeDetected ? 'detected' : 'not-established'
+      );
+
+      statusRow(
+        durable,
+        'Region ID',
+        regionDetected ? 'detected' : 'not-established'
+      );
+
+      statusRow(
+        durable,
+        'Registry Resolution',
+        data.registry_lookup?.status
+      );
+
+      row(
+        durable,
+        'Detected Durable IDs',
+        detectedIds.length
+      );
+
+      const scopes = {
+        'full-input-detection': 'Full Input Detection',
+        'input-region': 'Input Region'
+      };
+
+      row(
+        durable,
+        'Association Scope',
+        scopes[publication.association_scope] ||
+          'Not Established'
+      );
+
+      void renderDetectionPreview(
+        durable,
+        result.selectedImage,
+        data.watermark_detection?.image,
+        detections
+      );
+
+      const detectionMethods = {
+        'full-image': 'Full Image Detection',
+        'registry-guided': 'Registry-Guided Detection',
+        'spatial-search': 'Bounded Spatial Search',
+        'bounded-spatial-search': 'Bounded Spatial Search'
+      };
+
+      const roles = {
+        whole: 'Whole Image',
+        region: 'Region',
+        unknown: 'Role Not Established'
+      };
+
+      if (detections.length > 0) {
+        const details = element('details', '');
+
+        const summary = element(
+          'summary',
+          '',
+          'Durable ID Details'
+        );
+
+        summary.style.cursor = 'pointer';
+        summary.style.fontWeight = '600';
+
+        details.style.marginTop = '12px';
+
+        details.appendChild(summary);
+
+        for (const item of detections) {
+          const block = element('div', '');
+
+          block.style.marginTop = '12px';
+
+          row(
+            block,
+            'Registered Role',
+            roles[item.role]
+          );
+
+          row(
+            block,
+            'Detection Method',
+            detectionMethods[item.method] ||
+              'Not Established'
+          );
+
+          const identifier = element(
+            'div',
+            '',
+            item.id
+          );
+
+          identifier.style.fontFamily = 'monospace';
+          identifier.style.fontSize = '11px';
+          identifier.style.overflowWrap = 'anywhere';
+          identifier.style.userSelect = 'text';
+          identifier.style.marginTop = '6px';
+
+          block.appendChild(identifier);
+
+          if (
+            Array.isArray(item.box) &&
+            item.box.length === 4 &&
+            item.box.every(Number.isFinite)
+          ) {
+            const [x1, y1, x2, y2] = item.box;
+
+            if (x2 > x1 && y2 > y1) {
+              row(
+                block,
+                'Detection Region',
+                `${x1}, ${y1}, ${x2 - x1} × ${y2 - y1} px`
+              );
+            }
+          }
+
+          details.appendChild(block);
+        }
+
+        durable.appendChild(details);
+      }
+
+      const searchDetails = element('details', '');
+
+      const searchSummary = element(
+        'summary',
+        '',
+        'Detection Search Details'
+      );
+
+      searchSummary.style.cursor = 'pointer';
+      searchSummary.style.fontWeight = '600';
+      searchDetails.style.marginTop = '12px';
+
+      searchDetails.appendChild(searchSummary);
+
+      statusRow(
+        searchDetails,
+        'Full Image Detection',
+        fullStatus
+      );
+
+      statusRow(
+        searchDetails,
+        'Registry-Guided Detection',
+        data.region_detection?.status
+      );
+
+      statusRow(
+        searchDetails,
+        'Bounded Spatial Search',
+        spatialStatus
+      );
+
+      if (
+        Number.isInteger(data.spatial_search?.attempts)
+      ) {
+        row(
+          searchDetails,
+          'Spatial Search Attempts',
+          data.spatial_search.attempts
+        );
+      }
+
+      if (data.spatial_search?.termination) {
+        row(
+          searchDetails,
+          'Search Termination',
+          data.spatial_search.termination
+        );
+      }
+
+      durable.appendChild(searchDetails);
+
+      durable.appendChild(
+        element(
+          'div',
+          'detail-note',
+          'A registered role describes the original asset. ' +
+          'Detection regions describe search areas in ' +
+          'the selected image. Neither establishes ' +
+          'the integrity of the selected image.'
+        )
+      );
+
+      const verification = section(
+        'Original Publication Verification'
+      );
+
+      statusRow(
+        verification,
+        'Overall Integrity',
+        original.status
+      );
+
+      statusRow(
+        verification,
+        'Registry Image',
+        original.registry_image?.status
+      );
+
+      statusRow(
+        verification,
+        'C2PA',
+        original.c2pa?.status
+      );
+
+      statusRow(
+        verification,
+        'OP / CA',
+        original.op_ca?.status
+      );
+
+      statusRow(
+        verification,
+        'Cross-Scheme',
+        cross.status
+      );
+
+      const inputs = section(
+        'Original Asset Input Identity'
+      );
+
+      statusRow(
+        inputs,
+        'Cross-Scheme Input Identity',
+        cross.verification_input_identity
+      );
+
+      inputs.appendChild(
+        element(
+          'div',
+          'detail-note',
+          'This comparison concerns the rediscovered ' +
+          'original asset, not the selected image.'
+        )
+      );
+
+      const trustSection = section('Trust');
+
+      statusRow(
+        trustSection,
+        'Overall Trust',
+        trust.status
+      );
+
+      statusRow(
+        trustSection,
+        'Registry Authenticity',
+        trust.registry_trust
+      );
+
+      statusRow(
+        trustSection,
+        'C2PA Certificate',
+        trust.c2pa_certificate_trust
+      );
+
+      statusRow(
+        trustSection,
+        'CA Signature',
+        trust.ca_signature_verification
+      );
+
+      statusRow(
+        trustSection,
+        'CA Issuer Trust',
+        trust.ca_issuer_trust
+      );
+
+      const elapsed = data.total_elapsed_seconds;
+
+      if (
+        typeof elapsed === 'number' &&
+        Number.isFinite(elapsed) &&
+        elapsed >= 0
+      ) {
+        row(
+          trustSection,
+          'API Processing Time',
+          elapsed.toFixed(3) + ' seconds'
+        );
+      }
+
+      body.appendChild(
+        element(
+          'div',
+          'note',
+          'Local demonstration only. Rediscovery and ' +
+          'original asset integrity do not establish ' +
+          'the authenticity of the selected image. ' +
+          'Registry authenticity, certificate trust ' +
+          'and CA issuer trust remain separate.'
+        )
+      );
+    }
+
     if (error || !result) {
       body.appendChild(
-        element('div', 'failed', 'Verification unavailable')
+        element(
+          'div',
+          'failed',
+          mode === 'rediscovery'
+            ? 'Rediscovery unavailable'
+            : 'Verification unavailable'
+        )
       );
 
       body.appendChild(
         element('p', '', error || 'No result available')
       );
+
+    } else if (mode === 'rediscovery') {
+      renderRediscovery(result);
 
     } else {
       const publication = result.publication;
@@ -476,6 +1284,13 @@
     document.body.appendChild(host);
   }
 
-  globalThis.COAProvenanceUI = Object.freeze({ show });
+  function showRediscovery(result, error = null) {
+    show(result, error, 'rediscovery');
+  }
+
+  globalThis.COAProvenanceUI = Object.freeze({
+    show,
+    showRediscovery
+  });
 
 })();

@@ -496,6 +496,125 @@
     };
   }
 
+  // Rediscovery does not require a CA on the current page.
+
+  async function fetchRediscoveryImage(imageUrl) {
+    const selectedUrl = resolveSameOriginUrl(
+      imageUrl,
+      document.baseURI
+    );
+
+    const url = new URL(selectedUrl);
+
+    if (url.search || url.hash) {
+      throw new Error('Unsupported rediscovery image URL');
+    }
+
+    const MAX_IMAGE_BYTES = 19 * 1024 * 1024;
+
+    const response = await fetchResource(selectedUrl);
+
+    const contentType = (
+      response.headers.get('content-type') || ''
+    ).split(';')[0].trim().toLowerCase();
+
+    if (![
+      'image/jpeg',
+      'image/png',
+      'image/webp'
+    ].includes(contentType)) {
+      await response.body?.cancel();
+      throw new Error('Unsupported image content type');
+    }
+
+    const declaredLength = response.headers.get(
+      'content-length'
+    );
+
+    if (
+      declaredLength !== null &&
+      Number(declaredLength) > MAX_IMAGE_BYTES
+    ) {
+      await response.body?.cancel();
+      throw new Error('Image exceeds rediscovery size limit');
+    }
+
+    if (!response.body) {
+      throw new Error('Image response body is unavailable');
+    }
+
+    const reader = response.body.getReader();
+
+    const chunks = [];
+    let total = 0;
+
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+
+        if (done) break;
+
+        total += value.byteLength;
+
+        if (total > MAX_IMAGE_BYTES) {
+          throw new Error(
+            'Image exceeds rediscovery size limit'
+          );
+        }
+
+        chunks.push(value);
+      }
+    } catch (error) {
+      try {
+        await reader.cancel();
+      } catch {
+        // Preserve the original error.
+      }
+
+      throw error;
+    } finally {
+      reader.releaseLock();
+    }
+
+    if (total === 0) {
+      throw new Error('Empty image response');
+    }
+
+    const bytes = new Uint8Array(total);
+
+    let offset = 0;
+
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+
+    return {
+      imageUrl: selectedUrl,
+      contentType,
+      buffer: bytes.buffer
+    };
+  }
+
+  async function rediscoverSelectedImage(imageUrl) {
+    const selected = await fetchRediscoveryImage(
+      imageUrl
+    );
+
+    const result = await COARediscovery.rediscover(
+      selected.buffer
+    );
+
+    return {
+      ...result,
+      selectedImage: {
+        imageUrl: selected.imageUrl,
+        contentType: selected.contentType,
+        buffer: selected.buffer
+      }
+    };
+  }
+
   async function verifySelectedImage(imageUrl) {
     const reference = discoverPublicationReference();
 
@@ -638,6 +757,60 @@
 
   chrome.runtime.onMessage.addListener(
     (message, sender, sendResponse) => {
+      if (message.type === 'COA_REDISCOVER_IMAGE') {
+        if (sender.id !== chrome.runtime.id) {
+          return;
+        }
+
+        console.log(LOG, 'Rediscovery started', {
+          imageUrl: message.imageUrl,
+          pageUrl: message.pageUrl
+        });
+
+        rediscoverSelectedImage(message.imageUrl)
+          .then(result => {
+            COAProvenanceUI.showRediscovery(result);
+
+            const safeResult = {
+              ...result,
+              selectedImage: {
+                imageUrl: result.selectedImage.imageUrl,
+                contentType: result.selectedImage.contentType
+              }
+            };
+
+            console.log(
+              LOG,
+              'Selected image rediscovery',
+              safeResult
+            );
+
+            sendResponse({
+              ok: true,
+              result: safeResult
+            });
+          })
+          .catch(error => {
+            console.error(
+              LOG,
+              'Rediscovery failed',
+              error.message
+            );
+
+            COAProvenanceUI.showRediscovery(
+              null,
+              error.message
+            );
+
+            sendResponse({
+              ok: false,
+              error: error.message
+            });
+          });
+
+        return true;
+      }
+
       if (message.type !== 'COA_VERIFY_IMAGE') {
         return;
       }

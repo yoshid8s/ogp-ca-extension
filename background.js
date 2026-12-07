@@ -24,6 +24,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 // COA Content Provenance context menu
 
 const COA_VERIFY_MENU = 'coa-verify-provenance';
+const COA_REDISCOVER_MENU = 'coa-rediscover-publication';
 const COA_FACEBOOK_MENU = 'coa-share-facebook';
 const COA_DOWNLOAD_MENU = 'coa-download-original';
 
@@ -38,6 +39,14 @@ chrome.runtime.onInstalled.addListener(() => {
       {
         id: COA_VERIFY_MENU,
         title: 'Verify Content Provenance',
+        contexts: ['image'],
+        documentUrlPatterns: [
+          'http://localhost/*'
+        ]
+      },
+      {
+        id: COA_REDISCOVER_MENU,
+        title: 'Rediscover Original Publication',
         contexts: ['image'],
         documentUrlPatterns: [
           'http://localhost/*'
@@ -127,6 +136,7 @@ function resolveCoaShareTarget(info) {
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   if (![
     COA_VERIFY_MENU,
+    COA_REDISCOVER_MENU,
     COA_FACEBOOK_MENU,
     COA_DOWNLOAD_MENU
   ].includes(info.menuItemId)) {
@@ -186,7 +196,9 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
     await chrome.tabs.sendMessage(
       tab.id,
       {
-        type: 'COA_VERIFY_IMAGE',
+        type: info.menuItemId === COA_REDISCOVER_MENU
+          ? 'COA_REDISCOVER_IMAGE'
+          : 'COA_VERIFY_IMAGE',
         imageUrl: info.srcUrl,
         pageUrl: info.pageUrl
       },
