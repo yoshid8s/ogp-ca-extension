@@ -124,6 +124,36 @@
         margin-top: 6px;
       }
 
+      .publication-link {
+        display: block;
+        margin-top: 10px;
+        padding: 9px 12px;
+        border: 1px solid #dadce0;
+        border-radius: 6px;
+        color: #1967d2;
+        font-size: 12px;
+        font-weight: 600;
+        text-align: center;
+        text-decoration: none;
+      }
+
+      .publication-link:hover {
+        background: #f1f5fd;
+        border-color: #1967d2;
+      }
+
+      .publication-link:focus-visible {
+        outline: 2px solid #1967d2;
+        outline-offset: 2px;
+      }
+
+      .publication-url {
+        margin-top: 6px;
+        font-size: 11px;
+        color: #666;
+        overflow-wrap: anywhere;
+      }
+
       .failed {
         color: #b3261e;
         font-weight: 600;
@@ -614,6 +644,44 @@
         'Asset ID',
         publication.asset_id || '-'
       );
+
+      if (
+        sameInput &&
+        rediscovery.status === 'rediscovered' &&
+        publication.page_url ===
+          'https://mayumirui.com/projects/hillside-notes/' &&
+        window.location.origin === 'http://localhost:4324'
+      ) {
+        discovery.appendChild(
+          element(
+            'div',
+            'publication-url',
+            publication.page_url
+          )
+        );
+
+        const link = element(
+          'a',
+          'publication-link',
+          'Open Original Publication (Local PoC) ↗'
+        );
+
+        link.href =
+          'http://localhost:4324/projects/hillside-notes/';
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+
+        discovery.appendChild(link);
+
+        discovery.appendChild(
+          element(
+            'div',
+            'detail-note',
+            'Opens the local PoC publication in a new tab. ' +
+            'Rediscovery does not establish publisher trust.'
+          )
+        );
+      }
 
       const durable = section('Durable Content Credentials');
 
