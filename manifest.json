@@ -10,8 +10,23 @@
         "https://*/*",
         "http://*/*"
       ],
-      "js": ["content.js"],
+      "js": [
+        "content.js",
+        "provenance-ui.js",
+        "provenance-c2pa.js",
+        "provenance-rediscovery.js",
+        "provenance.js"
+      ],
       "css": ["style.css"]
+    },
+    {
+      "matches": [
+        "https://www.facebook.com/*"
+      ],
+      "js": [
+        "facebook-share-content.js"
+      ],
+      "run_at": "document_idle"
     }
   ],
 
@@ -20,7 +35,10 @@
   },
 
   "permissions": [
-    "scripting"
+    "scripting",
+    "contextMenus",
+    "downloads",
+    "storage"
   ],
 
   "host_permissions": [
