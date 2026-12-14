@@ -37,8 +37,6 @@
       throw new Error('Unsupported image size');
     }
 
-    const inputSha256 = await calculateSha256(buffer);
-
     const form = new FormData();
 
     form.append(
@@ -69,7 +67,22 @@
 
     const result = await response.json();
 
+    return validateResult(buffer, result);
+  }
+
+  async function validateResult(buffer, result) {
     if (
+      !(buffer instanceof ArrayBuffer) ||
+      buffer.byteLength === 0 ||
+      buffer.byteLength > MAX_IMAGE_BYTES
+    ) {
+      throw new Error('Unsupported image buffer');
+    }
+
+    const inputSha256 = await calculateSha256(buffer);
+
+    if (
+      !result ||
       result.success !== true ||
       !result.image ||
       !result.rediscovery ||
@@ -122,7 +135,8 @@
   }
 
   globalThis.COARediscovery = Object.freeze({
-    rediscover
+    rediscover,
+    validateResult
   });
 
 })();

@@ -585,7 +585,9 @@
         element(
           'div',
           'detail-note',
-          'Rediscovery — Local PoC'
+          window.location.origin === 'http://localhost:4324'
+            ? 'Rediscovery — Local PoC'
+            : 'Rediscovery — Cloudflare PoC'
         )
       );
 
@@ -645,12 +647,19 @@
         publication.asset_id || '-'
       );
 
+      const isLocalPublication =
+        window.location.origin === 'http://localhost:4324';
+
+      const isPublicPublication =
+        window.location.origin === 'https://mayumirui.com' ||
+        window.location.origin === 'https://www.facebook.com';
+
       if (
         sameInput &&
         rediscovery.status === 'rediscovered' &&
         publication.page_url ===
           'https://mayumirui.com/projects/hillside-notes/' &&
-        window.location.origin === 'http://localhost:4324'
+        (isLocalPublication || isPublicPublication)
       ) {
         discovery.appendChild(
           element(
@@ -663,11 +672,14 @@
         const link = element(
           'a',
           'publication-link',
-          'Open Original Publication (Local PoC) ↗'
+          isLocalPublication
+            ? 'Open Original Publication (Local PoC) ↗'
+            : 'Open Original Publication ↗'
         );
 
-        link.href =
-          'http://localhost:4324/projects/hillside-notes/';
+        link.href = isLocalPublication
+          ? 'http://localhost:4324/projects/hillside-notes/'
+          : 'https://mayumirui.com/projects/hillside-notes/';
         link.target = '_blank';
         link.rel = 'noopener noreferrer';
 
@@ -677,7 +689,9 @@
           element(
             'div',
             'detail-note',
-            'Opens the local PoC publication in a new tab. ' +
+            (isLocalPublication
+              ? 'Opens the local PoC publication in a new tab. '
+              : 'Opens the original publication in a new tab. ') +
             'Rediscovery does not establish publisher trust.'
           )
         );
@@ -1104,7 +1118,10 @@
         element(
           'div',
           'note',
-          'Local demonstration only. Rediscovery and ' +
+          (isLocalPublication
+            ? 'Local demonstration only. '
+            : 'Controlled demonstration environment. ') +
+          'Rediscovery and ' +
           'original asset integrity do not establish ' +
           'the authenticity of the selected image. ' +
           'Registry authenticity, certificate trust ' +

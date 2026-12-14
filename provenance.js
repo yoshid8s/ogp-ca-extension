@@ -3,9 +3,16 @@
 
   const LOG = '[COA Provenance]';
 
-  // Initial PoC: restrict automatic verification
-  // to the local demonstration environment.
-  if (location.origin !== 'http://localhost:4324') {
+  const IS_LOCAL =
+    location.origin === 'http://localhost:4324';
+
+  const IS_PRODUCTION =
+    location.origin === 'https://mayumirui.com';
+
+  const IS_FACEBOOK =
+    location.origin === 'https://www.facebook.com';
+
+  if (!IS_LOCAL && !IS_PRODUCTION && !IS_FACEBOOK) {
     return;
   }
 
@@ -755,8 +762,117 @@
     };
   }
 
+  async function handleFacebookRediscovery(message) {
+    if (message.error) {
+      throw new Error(message.error);
+    }
+
+    const selected = message.selectedImage;
+    const MAX_IMAGE_BYTES = 19 * 1024 * 1024;
+
+    if (
+      !selected ||
+      typeof selected.base64 !== 'string' ||
+      selected.base64.length === 0 ||
+      selected.base64.length >
+        Math.ceil(MAX_IMAGE_BYTES / 3) * 4
+    ) {
+      throw new Error('Invalid selected image data');
+    }
+
+    if (![
+      'image/jpeg',
+      'image/png',
+      'image/webp'
+    ].includes(selected.contentType)) {
+      throw new Error('Unsupported image content type');
+    }
+
+    const binary = atob(selected.base64);
+
+    if (
+      binary.length === 0 ||
+      binary.length > MAX_IMAGE_BYTES
+    ) {
+      throw new Error('Unsupported image size');
+    }
+
+    const bytes = Uint8Array.from(
+      binary,
+      char => char.charCodeAt(0)
+    );
+
+    const result = await COARediscovery.validateResult(
+      bytes.buffer,
+      message.result
+    );
+
+    if (result.inputIdentity.status !== 'Matched') {
+      throw new Error('API input identity mismatch');
+    }
+
+    COAProvenanceUI.showRediscovery({
+      ...result,
+      selectedImage: {
+        imageUrl: selected.imageUrl,
+        contentType: selected.contentType,
+        buffer: bytes.buffer
+      }
+    });
+  }
+
   chrome.runtime.onMessage.addListener(
     (message, sender, sendResponse) => {
+      if (message.type === 'COA_PING') {
+        if (sender.id !== chrome.runtime.id) {
+          return;
+        }
+
+        sendResponse({
+          ok: true,
+          ready: true,
+          origin: location.origin
+        });
+
+        return;
+      }
+
+      if (
+        message.type === 'COA_FACEBOOK_REDISCOVERY_RESULT'
+      ) {
+        if (
+          sender.id !== chrome.runtime.id ||
+          !IS_FACEBOOK ||
+          message.pageUrl !== location.href
+        ) {
+          return;
+        }
+
+        handleFacebookRediscovery(message)
+          .then(() => {
+            sendResponse({ ok: true });
+          })
+          .catch(error => {
+            console.error(
+              LOG,
+              'Facebook rediscovery failed',
+              error.message
+            );
+
+            COAProvenanceUI.showRediscovery(
+              null,
+              error.message
+            );
+
+            sendResponse({
+              ok: false,
+              error: error.message
+            });
+          });
+
+        return true;
+      }
+
       if (message.type === 'COA_REDISCOVER_IMAGE') {
         if (sender.id !== chrome.runtime.id) {
           return;
@@ -811,7 +927,10 @@
         return true;
       }
 
-      if (message.type !== 'COA_VERIFY_IMAGE') {
+      if (
+        message.type !== 'COA_VERIFY_IMAGE' ||
+        (!IS_LOCAL && !IS_PRODUCTION)
+      ) {
         return;
       }
 
@@ -843,6 +962,8 @@
     }
   );
 
-  await discoverProvenance();
+  if (IS_LOCAL) {
+    await discoverProvenance();
+  }
 
 })();

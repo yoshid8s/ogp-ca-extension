@@ -1,3 +1,5 @@
+importScripts('coa-api.js');
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type !== 'OPG_FETCH') return;
 
@@ -41,7 +43,8 @@ chrome.runtime.onInstalled.addListener(() => {
         title: 'Verify Content Provenance',
         contexts: ['image'],
         documentUrlPatterns: [
-          'http://localhost/*'
+          'http://localhost/*',
+          'https://mayumirui.com/*'
         ]
       },
       {
@@ -49,7 +52,9 @@ chrome.runtime.onInstalled.addListener(() => {
         title: 'Rediscover Original Publication',
         contexts: ['image'],
         documentUrlPatterns: [
-          'http://localhost/*'
+          'http://localhost/*',
+          'https://mayumirui.com/*',
+          'https://www.facebook.com/*'
         ]
       },
       {
@@ -150,7 +155,18 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   try {
     const pageUrl = new URL(info.pageUrl);
 
-    if (pageUrl.origin !== 'http://localhost:4324') {
+    const local = pageUrl.origin === 'http://localhost:4324';
+    const production = pageUrl.origin === 'https://mayumirui.com';
+    const facebook = pageUrl.origin === 'https://www.facebook.com';
+
+    const allowed =
+      info.menuItemId === COA_REDISCOVER_MENU
+        ? local || production || facebook
+        : info.menuItemId === COA_VERIFY_MENU
+          ? local || production
+          : local;
+
+    if (!allowed) {
       return;
     }
 
@@ -189,6 +205,83 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
         ...target,
         downloadId
       });
+
+      return;
+    }
+
+    if (
+      facebook &&
+      info.menuItemId === COA_REDISCOVER_MENU
+    ) {
+      const frameId = info.frameId ?? 0;
+
+      console.log('[COA] Checking receiver readiness', {
+        tabId: tab.id,
+        frameId,
+        origin: pageUrl.origin
+      });
+
+      try {
+        const readiness = await chrome.tabs.sendMessage(
+          tab.id,
+          { type: 'COA_PING' },
+          { frameId }
+        );
+
+        if (
+          readiness?.ok !== true ||
+          readiness?.ready !== true ||
+          readiness?.origin !== pageUrl.origin
+        ) {
+          throw new Error('COA receiver is not ready');
+        }
+
+        console.log('[COA] Receiver ready', readiness);
+      } catch (error) {
+        console.error(
+          '[COA] Receiver readiness failed:',
+          error.message
+        );
+
+        return;
+      }
+
+      try {
+        const selected = await fetchCoaFacebookImage(
+          info.srcUrl
+        );
+
+        const result = await requestCoaApi(
+          pageUrl.origin,
+          'rediscover',
+          selected.buffer
+        );
+
+        await chrome.tabs.sendMessage(
+          tab.id,
+          {
+            type: 'COA_FACEBOOK_REDISCOVERY_RESULT',
+            pageUrl: pageUrl.href,
+            result,
+            selectedImage: {
+              imageUrl: selected.imageUrl,
+              contentType: selected.contentType,
+              base64: encodeCoaImageBuffer(selected.buffer)
+            }
+          },
+          { frameId }
+        );
+      } catch (error) {
+        await chrome.tabs.sendMessage(
+          tab.id,
+          {
+            type: 'COA_FACEBOOK_REDISCOVERY_RESULT',
+            pageUrl: pageUrl.href,
+            error: error.message
+          },
+          { frameId }
+        );
+      }
 
       return;
     }
