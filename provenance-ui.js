@@ -677,9 +677,22 @@
             : 'Open Original Publication ↗'
         );
 
-        link.href = isLocalPublication
-          ? 'http://localhost:4324/projects/hillside-notes/'
-          : 'https://mayumirui.com/projects/hillside-notes/';
+        const publicationUrl = new URL(
+          isLocalPublication
+            ? 'http://localhost:4324/projects/hillside-notes/'
+            : 'https://mayumirui.com/projects/hillside-notes/'
+        );
+
+        const assetId = publication.asset_id;
+
+        if (
+          typeof assetId === 'string' &&
+          /^hillside-notes-(?:0[1-9]|1[0-4])$/.test(assetId)
+        ) {
+          publicationUrl.hash = `op-image-${assetId}`;
+        }
+
+        link.href = publicationUrl.href;
         link.target = '_blank';
         link.rel = 'noopener noreferrer';
 

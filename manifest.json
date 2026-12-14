@@ -18,6 +18,15 @@
         "provenance.js"
       ],
       "css": ["style.css"]
+    },
+    {
+      "matches": [
+        "https://www.facebook.com/*"
+      ],
+      "js": [
+        "facebook-share-content.js"
+      ],
+      "run_at": "document_idle"
     }
   ],
 
@@ -28,7 +37,8 @@
   "permissions": [
     "scripting",
     "contextMenus",
-    "downloads"
+    "downloads",
+    "storage"
   ],
 
   "host_permissions": [

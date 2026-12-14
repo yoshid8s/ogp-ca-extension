@@ -1,4 +1,4 @@
-importScripts('coa-api.js');
+importScripts('coa-api.js', 'coa-facebook-share.js');
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type !== 'OPG_FETCH') return;
@@ -29,6 +29,7 @@ const COA_VERIFY_MENU = 'coa-verify-provenance';
 const COA_REDISCOVER_MENU = 'coa-rediscover-publication';
 const COA_FACEBOOK_MENU = 'coa-share-facebook';
 const COA_DOWNLOAD_MENU = 'coa-download-original';
+const COA_FACEBOOK_IMAGE_MENU = 'coa-share-image-facebook';
 
 const COA_SHARE_PATTERNS = [
   'http://localhost/projects/hillside-notes/*',
@@ -68,6 +69,12 @@ chrome.runtime.onInstalled.addListener(() => {
       {
         id: COA_DOWNLOAD_MENU,
         title: 'Download Original Image for Sharing',
+        contexts: ['image'],
+        documentUrlPatterns: COA_SHARE_PATTERNS
+      },
+      {
+        id: COA_FACEBOOK_IMAGE_MENU,
+        title: 'Share Image on Facebook',
         contexts: ['image'],
         documentUrlPatterns: COA_SHARE_PATTERNS
       }
@@ -148,7 +155,8 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
     COA_VERIFY_MENU,
     COA_REDISCOVER_MENU,
     COA_FACEBOOK_MENU,
-    COA_DOWNLOAD_MENU
+    COA_DOWNLOAD_MENU,
+    COA_FACEBOOK_IMAGE_MENU
   ].includes(info.menuItemId)) {
     return;
   }
@@ -172,6 +180,52 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
           : local || production;
 
     if (!allowed) {
+      return;
+    }
+
+    if (info.menuItemId === COA_FACEBOOK_IMAGE_MENU) {
+      const target = resolveCoaShareTarget(info);
+      const original = await fetchCoaOriginalForSharing(target);
+
+      console.log('[COA] Original image prepared', {
+        filename: original.filename,
+        size: original.size,
+        sha256: original.sha256
+      });
+
+      await cleanupExpiredCoaFacebookShares();
+
+      const facebookTab = await chrome.tabs.create({
+        url: 'about:blank',
+        active: false
+      });
+
+      try {
+        await storeCoaFacebookShare(
+          facebookTab.id,
+          original
+        );
+
+        await chrome.tabs.update(facebookTab.id, {
+          url: 'https://www.facebook.com/',
+          active: true
+        });
+      } catch (error) {
+        await Promise.allSettled([
+          removeCoaFacebookShare(facebookTab.id),
+          chrome.tabs.remove(facebookTab.id)
+        ]);
+
+        throw error;
+      }
+
+      console.log('[COA] Facebook sharing tab opened', {
+        tabId: facebookTab.id,
+        filename: original.filename,
+        size: original.size,
+        sha256: original.sha256
+      });
+
       return;
     }
 
