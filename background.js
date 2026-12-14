@@ -32,7 +32,9 @@ const COA_DOWNLOAD_MENU = 'coa-download-original';
 
 const COA_SHARE_PATTERNS = [
   'http://localhost/projects/hillside-notes/*',
-  'http://localhost/share/hillside-notes/*'
+  'http://localhost/share/hillside-notes/*',
+  'https://mayumirui.com/projects/hillside-notes/*',
+  'https://mayumirui.com/share/hillside-notes/*'
 ];
 
 chrome.runtime.onInstalled.addListener(() => {
@@ -89,11 +91,14 @@ function resolveCoaShareTarget(info) {
   const pageUrl = new URL(info.pageUrl);
   const imageUrl = new URL(info.srcUrl);
 
-  const localOrigin = 'http://localhost:4324';
+  const allowedOrigins = [
+    'http://localhost:4324',
+    'https://mayumirui.com'
+  ];
 
   if (
-    pageUrl.origin !== localOrigin ||
-    imageUrl.origin !== localOrigin
+    !allowedOrigins.includes(pageUrl.origin) ||
+    imageUrl.origin !== pageUrl.origin
   ) {
     throw new Error('Unsupported sharing origin');
   }
@@ -164,7 +169,7 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
         ? local || production || facebook
         : info.menuItemId === COA_VERIFY_MENU
           ? local || production
-          : local;
+          : local || production;
 
     if (!allowed) {
       return;
